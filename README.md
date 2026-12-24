@@ -37,3 +37,7 @@ All in `Sources/`, using AppKit, Core Animation and SwiftUI.
 - `SnowPile`: the snow on the Dock, cleared by `Shoveler`, `Plow` and `Snowmobile`.
 - `SceneClock`: timers that stop while the screen is locked or asleep.
 - `Settings`, `SettingsPanel`: your choices and the controls for them.
+
+## License
+
+[MIT](LICENSE)
