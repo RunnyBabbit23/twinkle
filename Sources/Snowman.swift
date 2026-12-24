@@ -128,6 +128,28 @@ final class Snowman {
         layer.add(h, forKey: "hop")
     }
 
+    /// Sink into a puddle and fade.
+    func melt(duration: Double) {
+        Shoveler.animate(layer, "transform.scale.y", from: unit, to: unit * 0.06, duration: duration, timing: .easeIn)
+        Shoveler.animate(layer, "transform.scale.x", from: unit, to: unit * 1.3, duration: duration, timing: .easeIn)
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [1, 1, 0]
+        fade.keyTimes = [0, 0.6, 1]
+        fade.duration = duration
+        Shoveler.quietly { layer.opacity = 0 }
+        layer.add(fade, forKey: "melt")
+    }
+
+    /// Fade in after a moment.
+    func appear(after delay: Double) {
+        let total = delay + 0.8
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [0, 0, 1]
+        fade.keyTimes = [0, NSNumber(value: delay / total), 1]
+        fade.duration = total
+        layer.add(fade, forKey: "appear")
+    }
+
     // MARK: Drawing
 
     private func piece(pivot: CGPoint) -> CALayer {

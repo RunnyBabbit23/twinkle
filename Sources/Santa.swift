@@ -7,22 +7,13 @@ final class SantaFlight {
     let layer = CALayer()
     private(set) var flying = false
     private let scale: CGFloat
-    private var paused = false
-    private var pendingSteps: [() -> Void] = []
+    private let clock: SceneClock
 
-    init(size: CGSize, scale: CGFloat) {
+    init(size: CGSize, scale: CGFloat, clock: SceneClock) {
         self.scale = scale
+        self.clock = clock
         layer.frame = CGRect(origin: .zero, size: size)
         layer.contentsScale = scale
-    }
-
-    func setPaused(_ pause: Bool) {
-        paused = pause
-        if !pause {
-            let steps = pendingSteps
-            pendingSteps = []
-            steps.forEach { $0() }
-        }
     }
 
     /// Seconds after take-off that the sleigh passes over `x`.
@@ -32,9 +23,8 @@ final class SantaFlight {
     }
 
     /// One pass left to right. `drops` are landing spots for the gifts;
-    /// `makeGift` builds each one and `landed` hands it over once it's down.
-    func fly(drops: [CGPoint], into giftHost: CALayer, makeGift: @escaping () -> CALayer,
-             landed: @escaping (CALayer) -> Void) {
+    /// `makeGift` builds each one, and `giftHost` holds them.
+    func fly(drops: [CGPoint], into giftHost: CALayer, makeGift: @escaping () -> CALayer) {
         guard !flying else { return }
         flying = true
 
@@ -105,7 +95,7 @@ final class SantaFlight {
                 guard let self else { return }
                 let p = position(at: release)
                 self.drop(makeGift(), from: CGPoint(x: p.x + sack.x, y: p.y + sack.y), to: target,
-                          carry: carry, gravity: gravity, into: giftHost, landed: landed)
+                          carry: carry, gravity: gravity, into: giftHost)
             }
         }
 
@@ -118,7 +108,7 @@ final class SantaFlight {
     }
 
     private func drop(_ gift: CALayer, from start: CGPoint, to target: CGPoint, carry: CGFloat, gravity: CGFloat,
-                      into host: CALayer, landed: @escaping (CALayer) -> Void) {
+                      into host: CALayer) {
         let fall = Double(sqrt(max(1, 2 * (start.y - target.y) / gravity)))
         Shoveler.quietly {
             gift.position = target
@@ -155,7 +145,6 @@ final class SantaFlight {
         group.animations = [x, y, tumble, squashX, squashY]
         group.duration = fall + 0.35
         gift.add(group, forKey: "drop")
-        landed(gift)
     }
 
     // MARK: Drawing
@@ -404,11 +393,5 @@ final class SantaFlight {
 
     // MARK: Timing
 
-    /// Like asyncAfter, but held while the display sleeps.
-    private func after(_ seconds: Double, _ block: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            guard let self else { return }
-            if self.paused { self.pendingSteps.append(block) } else { block() }
-        }
-    }
+    private func after(_ seconds: Double, _ block: @escaping () -> Void) { clock.after(seconds, block) }
 }

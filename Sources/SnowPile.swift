@@ -35,8 +35,8 @@ final class SnowPile {
     private var pendingSurface: Surface??
     var heights: [CGFloat] = []
     private(set) var shoveling = false
-    private(set) var paused = false
-    private var pendingStep: (() -> Void)?
+    private let clock: SceneClock
+    private var paused: Bool { clock.paused }
     /// How hard it's snowing: 0 stops the pile growing, 1 is the normal rate.
     var growth: Double = 1
     /// Who comes to clear it.
@@ -67,8 +67,9 @@ final class SnowPile {
         return v > 0 ? v : 8
     }
 
-    init(size: CGSize, scale: CGFloat) {
+    init(size: CGSize, scale: CGFloat, clock: SceneClock) {
         self.scale = scale
+        self.clock = clock
         layer.frame = CGRect(origin: .zero, size: size)
         layer.contentsScale = scale
 
@@ -91,14 +92,6 @@ final class SnowPile {
     }
 
     // MARK: Driving
-
-    func setPaused(_ pause: Bool) {
-        paused = pause
-        if !pause, let step = pendingStep {
-            pendingStep = nil
-            step()
-        }
-    }
 
     /// Point the pile at a new surface (nil: no Dock on this screen).
     func update(surface new: Surface?) {
@@ -405,17 +398,6 @@ final class SnowPile {
 
     // MARK: Timing
 
-    /// Run `block` after `seconds`; if the display went to sleep in the
-    /// meantime, hold it until we're resumed so the routine picks up cleanly.
-    func after(_ seconds: Double, _ block: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            guard let self else { return }
-            if self.paused {
-                let earlier = self.pendingStep
-                self.pendingStep = { earlier?(); block() }
-            } else {
-                block()
-            }
-        }
-    }
+    /// Run `block` after `seconds` of scene time (it waits out a locked or sleeping screen).
+    func after(_ seconds: Double, _ block: @escaping () -> Void) { clock.after(seconds, block) }
 }

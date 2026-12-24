@@ -77,6 +77,7 @@ struct Features: Equatable {
     var santa = true
     var pile = true
     var snowman = true
+    var hideInFullScreen = true
 }
 
 /// Everything the lights need to draw themselves.
@@ -108,6 +109,9 @@ final class TwinkleSettings: ObservableObject {
     @Published var snowPile: Bool { didSet { defaults.set(snowPile, forKey: Key.pile) } }
     @Published var showSnowman: Bool { didSet { defaults.set(showSnowman, forKey: Key.snowman) } }
 
+    /// Stay out of the way of full-screen apps.
+    @Published var hideInFullScreen: Bool { didSet { defaults.set(hideInFullScreen, forKey: Key.fullScreen) } }
+
     @Published var openAtLogin: Bool {
         didSet {
             guard !revertingLogin, openAtLogin != oldValue else { return }
@@ -124,6 +128,7 @@ final class TwinkleSettings: ObservableObject {
         static let brightness = "brightness", snow = "snowAmount", login = "openAtLogin"
         static let clearer = "clearer", lights = "showLights", garland = "showGarland", tree = "showTree"
         static let santa = "santaVisits", pile = "snowPile", snowman = "showSnowman"
+        static let fullScreen = "hideInFullScreen"
     }
 
     private init() {
@@ -139,6 +144,7 @@ final class TwinkleSettings: ObservableObject {
         santaVisits = defaults.object(forKey: Key.santa) as? Bool ?? true
         snowPile = defaults.object(forKey: Key.pile) as? Bool ?? true
         showSnowman = defaults.object(forKey: Key.snowman) as? Bool ?? true
+        hideInFullScreen = defaults.object(forKey: Key.fullScreen) as? Bool ?? true
         // The system is the source of truth for login items (you can remove
         // Twinkle in System Settings); mirror it into our defaults.
         openAtLogin = [.enabled, .requiresApproval].contains(SMAppService.mainApp.status)
@@ -152,7 +158,8 @@ final class TwinkleSettings: ObservableObject {
 
     var features: Features {
         Features(lights: showLights, garland: showGarland, tree: showTree,
-                 santa: santaVisits, pile: snowPile, snowman: showSnowman)
+                 santa: santaVisits, pile: snowPile, snowman: showSnowman,
+                 hideInFullScreen: hideInFullScreen)
     }
 
     /// Re-read things the user can change outside Twinkle.

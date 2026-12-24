@@ -13,6 +13,7 @@ final class OverlayWindowController: NSObject {
     private let topY: CGFloat
     private let scene = CALayer()
     private var lights: CALayer?
+    private let clock = SceneClock()
     private let santa: SantaFlight
     private let snowfall: Snowfall
     private let decor: DockDecor
@@ -21,6 +22,7 @@ final class OverlayWindowController: NSObject {
     private var features = Features()
     private var displayAsleep = false
     private var occluded = false
+    private var hidden = false
 
     init(screen: NSScreen, config: LightConfig, snowAmount: Double) {
         screenNumber = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue ?? 0
@@ -36,12 +38,7 @@ final class OverlayWindowController: NSObject {
         window.hasShadow = false
         window.ignoresMouseEvents = true
         window.level = .statusBar                // above the Dock, so snow can sit on it
-        window.collectionBehavior = [
-            .canJoinAllSpaces,      // every Space
-            .fullScreenAuxiliary,   // over full-screen apps
-            .stationary,            // not tiled by Mission Control / Exposé
-            .ignoresCycle,          // not in Cmd-` window cycling
-        ]
+        window.collectionBehavior = Self.behavior(hideInFullScreen: features.hideInFullScreen)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.hidesOnDeactivate = false
@@ -58,10 +55,10 @@ final class OverlayWindowController: NSObject {
         let menuBar = reserved > 0 ? reserved : max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
         topY = size.height - menuBar - 3
 
-        santa = SantaFlight(size: size, scale: scale)
+        santa = SantaFlight(size: size, scale: scale, clock: clock)
         snowfall = Snowfall(size: size, scale: scale)
-        decor = DockDecor(size: size, scale: scale, config: config)
-        pile = SnowPile(size: size, scale: scale)
+        decor = DockDecor(size: size, scale: scale, config: config, clock: clock)
+        pile = SnowPile(size: size, scale: scale, clock: clock)
 
         // Back to front. Nothing is on screen yet, so no implicit animations.
         scene.frame = CGRect(origin: .zero, size: size)
@@ -89,7 +86,17 @@ final class OverlayWindowController: NSObject {
     func close() {
         NotificationCenter.default.removeObserver(self)
         setPaused(true)
+        clock.cancelAll()
         window.orderOut(nil)
+    }
+
+    private static func behavior(hideInFullScreen: Bool) -> NSWindow.CollectionBehavior {
+        [
+            .canJoinAllSpaces,      // every Space
+            hideInFullScreen ? .fullScreenNone : .fullScreenAuxiliary,   // over full-screen apps, or not
+            .stationary,            // not tiled by Mission Control / Exposé
+            .ignoresCycle,          // not in Cmd-` window cycling
+        ]
     }
 
     // MARK: Settings
@@ -105,6 +112,7 @@ final class OverlayWindowController: NSObject {
         pile.clearer = clearer
         guard new != features else { return }
         features = new
+        window.collectionBehavior = Self.behavior(hideInFullScreen: new.hideInFullScreen)
         Shoveler.quietly { lights?.isHidden = !new.lights }
         decor.show(garland: new.garland, tree: new.tree, snowman: new.snowman)
         pile.obstacle = decor.treeObstacle
@@ -114,7 +122,7 @@ final class OverlayWindowController: NSObject {
 
     /// Send someone out to clear the Dock now.
     func clearNow(using clearer: Clearer? = nil) {
-        guard !displayAsleep else { return }
+        guard !clock.paused else { return }
         pile.clearNow(using: clearer)
     }
 
@@ -171,17 +179,31 @@ final class OverlayWindowController: NSObject {
     /// Fade out the old gifts, then fly Santa across, dropping three new ones
     /// under the tree (if this screen has the Dock).
     func sendSanta() {
-        guard !santa.flying, !displayAsleep else { return }
+        guard !santa.flying, !clock.paused else { return }
         let targets = decor.giftTargets()
-        decor.clearGifts(duration: 1.2)
-        santa.fly(drops: targets, into: decor.giftHostLayer, makeGift: { [decor] in decor.makeGift() },
-                  landed: { [decor] in decor.keep(gift: $0) })
+        santa.fly(drops: targets, into: decor.startGifts(), makeGift: { [decor] in decor.makeGift() })
         if let x = decor.snowmanX {
             decor.snowmanCheer(after: santa.timeToReach(x) - 0.8)       // he waves as Santa goes over
         }
     }
 
+    var snowmanFinished: Bool { decor.snowmanFinished }
+    func startNewSnowman() { decor.startNewSnowman() }
+
     // MARK: Pausing
+
+    /// Take everything off the screen (and freeze it) until shown again.
+    func setHidden(_ hide: Bool) {
+        guard hide != hidden else { return }
+        hidden = hide
+        if hide {
+            window.orderOut(nil)
+        } else {
+            occluded = false        // a notification follows if it's covered after all
+            window.orderFrontRegardless()
+        }
+        updatePaused()
+    }
 
     func setDisplayAsleep(_ asleep: Bool) {
         displayAsleep = asleep
@@ -194,7 +216,7 @@ final class OverlayWindowController: NSObject {
     }
 
     private func updatePaused() {
-        setPaused(displayAsleep || occluded)
+        setPaused(displayAsleep || occluded || hidden)
     }
 
     /// Freezes every animation in the window.
@@ -210,7 +232,6 @@ final class OverlayWindowController: NSObject {
             scene.beginTime = 0
             scene.beginTime = scene.convertTime(CACurrentMediaTime(), from: nil) - pausedAt
         }
-        pile.setPaused(pause)
-        santa.setPaused(pause)
+        clock.setPaused(pause)
     }
 }

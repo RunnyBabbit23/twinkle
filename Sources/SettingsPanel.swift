@@ -92,6 +92,9 @@ struct SettingsPanel: View {
 
             Divider()
 
+            Toggle("Hide in full screen", isOn: $settings.hideInFullScreen)
+                .toggleStyle(.switch)
+                .controlSize(.small)
             Toggle("Open at Login", isOn: $settings.openAtLogin)
                 .toggleStyle(.switch)
                 .controlSize(.small)

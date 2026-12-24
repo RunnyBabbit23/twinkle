@@ -3,12 +3,15 @@ import Combine
 import QuartzCore
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private let settings = TwinkleSettings.shared
     private var statusItem: NSStatusItem?
     private var panelHost: NSHostingView<SettingsPanel>?
     private var controllers: [OverlayWindowController] = []
     private var displaysAsleep = false
+    private var hiddenUntil: Date?
+    private var hideItem: NSMenuItem?
+    private var screenLayout: [ScreenShape] = []
     private var timers: [Timer] = []
     private var subscriptions = Set<AnyCancellable>()
     private var lastSettle = CACurrentMediaTime()
@@ -36,7 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.screensDidWakeNotification, object: nil)
 
         // Test hook (no UI needed): post "com.chuck.twinkle.test" with an object
-        // of "fill" (pile the Dock high), "santa", or "clear" / "clear:plow" etc.
+        // of "fill" (pile the Dock high), "santa", "clear" / "clear:plow" etc.,
+        // "snowman" (start a new one), "hide" / "show", or "pause" / "resume"
+        // (as if the display slept).
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(testCommand), name: Notification.Name("com.chuck.twinkle.test"), object: nil)
 
@@ -81,8 +86,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clear.target = self
         clear.image = NSImage(systemSymbolName: "snowflake", accessibilityDescription: nil)
         menu.addItem(clear)
+        let snowman = NSMenuItem(title: "Build a New Snowman", action: #selector(newSnowman), keyEquivalent: "")
+        snowman.target = self
+        snowman.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: nil)
+        menu.addItem(snowman)
 
         menu.addItem(.separator())
+        let hide = NSMenuItem(title: "", action: #selector(toggleHidden), keyEquivalent: "")
+        hide.target = self
+        menu.addItem(hide)
+        hideItem = hide
+        updateHideItem()
         let quit = NSMenuItem(title: "Quit Twinkle",
                               action: #selector(NSApplication.terminate(_:)),
                               keyEquivalent: "q")
@@ -96,6 +110,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         settings.refreshSystemState()
         if let host = panelHost { host.frame.size = host.fittingSize }
+    }
+
+    /// Nothing to send out while everything is hidden, and only a finished snowman makes way for another.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(sendSanta): return hiddenUntil == nil
+        case #selector(clearDock): return hiddenUntil == nil && settings.snowPile
+        case #selector(newSnowman): return hiddenUntil == nil && controllers.contains { $0.snowmanFinished }
+        default: return true
+        }
+    }
+
+    // MARK: Hiding
+
+    @objc private func toggleHidden() {
+        setHidden(until: hiddenUntil == nil ? Date().addingTimeInterval(60 * 60) : nil)
+    }
+
+    private func setHidden(until date: Date?) {
+        hiddenUntil = date
+        controllers.forEach { $0.setHidden(date != nil) }
+        updateHideItem()
+        if date == nil { settle() }         // catch up with the Dock
+    }
+
+    private func updateHideItem() {
+        let hidden = hiddenUntil != nil
+        hideItem?.title = hidden ? "Show Twinkle Now" : "Hide for an Hour"
+        hideItem?.image = NSImage(systemSymbolName: hidden ? "eye" : "eye.slash", accessibilityDescription: nil)
+        statusItem?.button?.appearsDisabled = hidden
+        statusItem?.button?.toolTip = hiddenUntil.map {
+            "Twinkle is hidden until \($0.formatted(date: .omitted, time: .shortened))"
+        } ?? "Twinkle"
     }
 
     // MARK: Settings
@@ -133,12 +180,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Windows
 
+    /// What the overlay windows depend on. The Dock isn't part of it: that's followed separately.
+    private struct ScreenShape: Equatable {
+        var number: Int?
+        var frame: CGRect
+        var scale: CGFloat
+        var menuBarBottom: CGFloat
+
+        static var current: [ScreenShape] {
+            NSScreen.screens.map {
+                ScreenShape(number: ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue,
+                            frame: $0.frame, scale: $0.backingScaleFactor, menuBarBottom: $0.visibleFrame.maxY)
+            }
+        }
+    }
+
     private func rebuildWindows() {
+        screenLayout = ScreenShape.current
         controllers.forEach { $0.close() }
         controllers = NSScreen.screens.map {
             OverlayWindowController(screen: $0, config: settings.lightConfig, snowAmount: settings.snowAmount)
         }
-        controllers.forEach { $0.setDisplayAsleep(displaysAsleep) }
+        controllers.forEach { $0.setDisplayAsleep(displaysAsleep); $0.setHidden(hiddenUntil != nil) }
         applyFeatures()
         let dock = DockLocator.locate()
         controllers.forEach { $0.update(dock: dock, dt: 0) }
@@ -151,6 +214,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = CACurrentMediaTime()
         let dt = min(now - lastSettle, settleInterval * 2)
         lastSettle = now
+        if let until = hiddenUntil {
+            if until <= Date() { setHidden(until: nil) }
+            return
+        }
         guard !displaysAsleep else { return }
         let dock = DockLocator.locate()
         controllers.forEach { $0.update(dock: dock, dt: dt) }
@@ -163,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The five-minute visit, if Santa visits are switched on.
     @objc private func santaComesBy() {
-        if settings.santaVisits { sendSanta() }
+        if settings.santaVisits, hiddenUntil == nil { sendSanta() }
     }
 
     @objc private func testCommand(_ note: Notification) {
@@ -174,8 +241,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "fill": target.fillPile()
         case "santa": sendSanta()
         case "clear": target.clearNow(using: parts.count > 1 ? Clearer(rawValue: parts[1]) : nil)
+        case "snowman": newSnowman()
+        case "hide": setHidden(until: Date().addingTimeInterval(parts.count > 1 ? Double(parts[1]) ?? 3600 : 3600))
+        case "show": setHidden(until: nil)
+        case "pause": controllers.forEach { $0.setDisplayAsleep(true) }
+        case "resume": controllers.forEach { $0.setDisplayAsleep(displaysAsleep) }
         default: break
         }
+    }
+
+    @objc private func newSnowman() {
+        controllers.first { $0.snowmanFinished }?.startNewSnowman()
     }
 
     @objc private func clearDock() {
@@ -189,7 +265,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func screensChanged(_ note: Notification) {
-        rebuildWindows()
+        // This also fires when only the Dock changed; starting over then would
+        // wipe the snow, the gifts and anyone out clearing.
+        if ScreenShape.current == screenLayout { settle() } else { rebuildWindows() }
     }
 
     // MARK: Display sleep

@@ -21,22 +21,25 @@ final class DockDecor {
     /// In front of the snow pile (the tree and gifts stand in the snow).
     let front = CALayer()
 
-    private let giftHost = CALayer()
+    /// Santa's latest gifts, laid out for where the tree stood when he took off.
+    private var giftHost = CALayer()
+    private var giftOrigin: (base: CGPoint, height: CGFloat)?
     private var garland: CALayer?
     private var tree: CALayer?
     private var snowman: Snowman?
     private(set) var showGarland = true
     private(set) var showTree = true
     private(set) var showSnowman = true
-    private var gifts: [CALayer] = []
     private(set) var dock: Local?
     private var config: LightConfig
     private let scale: CGFloat
+    private let clock: SceneClock
 
-    init(size: CGSize, scale: CGFloat, config: LightConfig) {
+    init(size: CGSize, scale: CGFloat, config: LightConfig, clock: SceneClock) {
         self.scale = scale
+        self.clock = clock
         self.config = config
-        for l in [back, front, giftHost] {
+        for l in [back, front] {
             l.frame = CGRect(origin: .zero, size: size)
             l.contentsScale = scale
         }
@@ -45,10 +48,9 @@ final class DockDecor {
 
     func update(dock new: Local?) {
         guard new != dock else { return }
-        let oldBase = treeBase
         dock = new
         rebuild()
-        if treeBase != oldBase { clearGifts(duration: 0.4) }
+        moveGiftsWithTree()
     }
 
     func apply(config new: LightConfig) {
@@ -122,14 +124,48 @@ final class DockDecor {
     /// More snow cleared: the snowman gets his next piece.
     func snowmanGrow() { snowman?.grow() }
 
+    var snowmanFinished: Bool { snowman?.complete ?? false }
+
+    /// The finished snowman melts away and the base of a new one appears.
+    func startNewSnowman() {
+        guard let old = snowman, old.complete else { return }
+        Snowman.savedStage = 1
+        let man = Snowman(height: old.height, contentsScale: scale)
+        Shoveler.quietly {
+            man.layer.position = old.layer.position
+            front.insertSublayer(man.layer, below: old.layer)
+        }
+        snowman = man
+        man.appear(after: 1.3)
+        old.melt(duration: 1.8)
+        clock.after(1.9) { old.layer.removeFromSuperlayer() }
+    }
+
     /// He waves (or hops) a moment from now.
     func snowmanCheer(after delay: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in self?.snowman?.wave() }
+        clock.after(delay) { [weak self] in self?.snowman?.wave() }
     }
 
     // MARK: Gifts
 
-    var giftHostLayer: CALayer { giftHost }
+    /// A fresh place for the next flight's gifts; the last lot fades away.
+    func startGifts() -> CALayer {
+        clearGifts(duration: 1.2)
+        giftOrigin = treeBase.map { ($0, treeHeight) }
+        return giftHost
+    }
+
+    /// The Dock changed size: the gifts (even ones still falling) go where the tree goes.
+    private func moveGiftsWithTree() {
+        guard let origin = giftOrigin else { return }
+        guard let base = treeBase else { return clearGifts(duration: 0.4) }
+        let k = treeHeight / origin.height
+        Shoveler.quietly {
+            giftHost.setAffineTransform(CGAffineTransform(translationX: base.x, y: base.y)
+                .scaledBy(x: k, y: k)
+                .translatedBy(x: -origin.base.x, y: -origin.base.y))
+        }
+    }
 
     /// Three spots around the foot of the tree.
     func giftTargets() -> [CGPoint] {
@@ -142,21 +178,16 @@ final class DockDecor {
         Self.gift(size: treeHeight * 0.21, scale: scale)
     }
 
-    func keep(gift: CALayer) {
-        gifts.append(gift)
-    }
-
     /// Fade out the gifts already under the tree.
     func clearGifts(duration: Double) {
-        let old = gifts
-        gifts = []
-        for g in old {
-            Shoveler.animate(g, "opacity", from: g.presentation()?.opacity ?? 1, to: Float(0),
-                             duration: duration, timing: .easeInEaseOut)
+        let old = giftHost
+        giftOrigin = nil
+        Shoveler.quietly {
+            giftHost = CALayer()
+            front.insertSublayer(giftHost, above: old)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.1) {
-            old.forEach { $0.removeFromSuperlayer() }
-        }
+        Shoveler.animate(old, "opacity", from: Float(1), to: Float(0), duration: duration, timing: .easeInEaseOut)
+        clock.after(duration + 0.1) { old.removeFromSuperlayer() }
     }
 
     // MARK: Building
