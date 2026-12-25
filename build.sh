@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build Twinkle.app with swiftc (no Xcode project), install it to
-# /Applications, and launch it.
+# /Applications, and launch it. With --no-install it only builds.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -28,7 +28,10 @@ cp Info.plist "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 KEYCHAIN="$PWD/.signing/twinkle.keychain-db"
-if [[ -f "$KEYCHAIN" ]]; then
+DEVID="$(security find-identity -v -p codesigning | awk '/Developer ID Application/ && !n++ {print $2}')"
+if [[ -n "$DEVID" ]]; then
+    codesign --force --options runtime --timestamp --sign "$DEVID" "$APP"
+elif [[ -f "$KEYCHAIN" ]]; then
     # A stable identity keeps the Accessibility permission across rebuilds
     # (create it once with ./setup-signing.sh).
     # codesign only finds identities in keychains on the search list, so add
@@ -46,6 +49,11 @@ if [[ -f "$KEYCHAIN" ]]; then
     trap - EXIT
 else
     codesign --force --sign - "$APP"
+fi
+
+if [[ "${1:-}" == "--no-install" ]]; then
+    echo "Built: $APP"
+    exit 0
 fi
 
 echo "==> Stopping any running copy"
